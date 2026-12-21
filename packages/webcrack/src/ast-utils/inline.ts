@@ -236,6 +236,46 @@ export function inlineFunctionAliases(binding: Binding): { changes: number } {
   return state;
 }
 
+// A write to a parameter or a reused local only affects some of its reads.
+// Only remove a declaration if this write supplies the value for every read.
+function isSingleAlias(binding: Binding, write: NodePath): boolean {
+  const declaration = binding.path;
+  if (
+    !declaration.isVariableDeclarator() ||
+    !t.isIdentifier(declaration.node.id)
+  )
+    return false;
+
+  const statement = write.parentPath!;
+  if (write === declaration) {
+    if (!binding.constant) return false;
+  } else {
+    if (
+      declaration.node.init ||
+      binding.constantViolations.length !== 1 ||
+      binding.constantViolations[0] !== write
+    )
+      return false;
+
+    // The result of (alias = decoder)(1) is used directly.
+    if (binding.references === 0) return true;
+    if (!statement.isExpressionStatement()) return false;
+  }
+
+  // A write in a branch cannot supply a read outside that branch.
+  if (!statement.inList || statement.listKey !== 'body') return false;
+  return binding.referencePaths.every((ref) => {
+    const read = ref.find((path) => path.container === statement.container);
+    if (!read) return false;
+    if (read === statement && write === declaration) {
+      // const alias = decode, another = alias;
+      const next = ref.find((path) => path.container === declaration.container);
+      return !!next && next.key! > declaration.key!;
+    }
+    return read.key! > statement.key!;
+  });
+}
+
 /**
  * Recursively renames all references to the binding.
  * Make sure the binding name isn't shadowed anywhere!
@@ -266,7 +306,14 @@ export function inlineVariableAliases(
     if (matcher.match(ref.parent)) {
       const varScope = ref.scope;
       const varBinding = varScope.getBinding(varName.current!);
-      if (!varBinding) continue;
+      if (!varBinding || !isSingleAlias(varBinding, ref.parentPath!)) {
+        // The source may itself be an alias whose declaration will be removed.
+        if (binding.identifier.name !== targetName) {
+          ref.replaceWith(t.identifier(targetName));
+          state.changes++;
+        }
+        continue;
+      }
       // Avoid infinite loop from `alias = alias;` (caused by dead code injection?)
       if (ref.isIdentifier({ name: varBinding.identifier.name })) continue;
 

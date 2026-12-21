@@ -1,11 +1,13 @@
 import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import {
   generate,
   inlineFunctionAliases,
   inlineVariableAliases,
 } from '../../ast-utils';
+import { webcrack } from '../../index';
 
 describe('inline decoder', () => {
   test('inline variable', () => {
@@ -64,5 +66,54 @@ describe('inline decoder', () => {
     });
 
     expect(generate(ast)).toMatchSnapshot();
+  });
+});
+
+describe('reused decoder aliases', () => {
+  const setup = `
+    function strings() {
+      var items = ["ok", "other"];
+      strings = function () { return items; };
+      return strings();
+    }
+    function decode(i) {
+      var items = strings();
+      return items[i];
+    }
+    var alias = decode;
+  `;
+
+  test.each([
+    [
+      'a parameter used before assignment',
+      'function load(req, id) { var value = req("./foo"); req = alias; return [value, req(0), id]; }',
+      '[load.length, load(path => path, 42)]',
+    ],
+    [
+      'a local used after reassignment',
+      'function load(n) { var tmp = alias; var value = tmp(0); tmp = n; return [value, tmp]; }',
+      '[load(42), typeof tmp]',
+    ],
+    [
+      'a copy of the original parameter',
+      'function load(obj) { var copy = obj; obj = alias; return [copy.value, obj(1)]; }',
+      'load({value: 42})',
+    ],
+    [
+      'a read before a separate assignment',
+      'function load() { var tmp; var before = typeof tmp; tmp = alias; return [before, tmp(0)]; }',
+      'load()',
+    ],
+    [
+      'a conditional assignment',
+      'function load(fn, ok) { ok && (fn = alias); return fn(0); }',
+      '[load(() => 42, false), load(() => 42, true)]',
+    ],
+  ])('preserves %s', async (_, body, call) => {
+    const input = setup + body;
+    const result = await webcrack(input, { unpack: false });
+    expect(runInNewContext(result.code + '\n' + call)).toEqual(
+      runInNewContext(input + '\n' + call),
+    );
   });
 });
