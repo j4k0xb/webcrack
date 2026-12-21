@@ -1,3 +1,4 @@
+import type { NodePath } from '@babel/traverse';
 import debug from 'debug';
 import type { AsyncTransform } from '../ast-utils';
 import {
@@ -64,10 +65,25 @@ export default {
     ).changes;
 
     if (decoders.length > 0) {
-      stringArray.path.remove();
-      rotator?.remove();
-      decoders.forEach((decoder) => decoder.path.remove());
-      state.changes += 2 + decoders.length;
+      // A surviving alias still needs the decoder and its initialization code.
+      // Refresh bindings after replacing calls and ignore internal references.
+      const setup = new Set<NodePath>([
+        stringArray.path,
+        ...decoders.map((d) => d.path),
+      ]);
+      if (rotator) setup.add(rotator);
+      stringArray.path.scope.getProgramParent().crawl();
+      const used = decoders.some(({ path, name }) =>
+        path.scope
+          .getBinding(name)!
+          .referencePaths.some(
+            (ref) => !ref.findParent((parent) => setup.has(parent)),
+          ),
+      );
+      if (!used) {
+        for (const path of setup) path.remove();
+        state.changes += setup.size;
+      }
     }
 
     state.changes += applyTransforms(

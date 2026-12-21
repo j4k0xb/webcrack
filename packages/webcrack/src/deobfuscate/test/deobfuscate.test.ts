@@ -1,11 +1,13 @@
 import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import {
   generate,
   inlineFunctionAliases,
   inlineVariableAliases,
 } from '../../ast-utils';
+import { webcrack } from '../../index';
 
 describe('inline decoder', () => {
   test('inline variable', () => {
@@ -64,5 +66,63 @@ describe('inline decoder', () => {
     });
 
     expect(generate(ast)).toMatchSnapshot();
+  });
+});
+
+describe('reused decoder aliases', () => {
+  const setup = `
+    function strings() {
+      var items = ["ok", "other"];
+      strings = function () { return items; };
+      return strings();
+    }
+    function decode(i) {
+      var items = strings();
+      return items[i];
+    }
+  `;
+
+  test.each([
+    [
+      'a parameter used before assignment',
+      'function load(req, id) { var value = req("./foo"); req = decode; return [value, req(0), id]; }',
+      '[load.length, load(path => path, 42)]',
+    ],
+    [
+      'a local used after reassignment',
+      'function load(n) { var tmp = decode; var value = tmp(0); tmp = n; return [value, tmp]; }',
+      '[load(42), typeof tmp]',
+    ],
+    [
+      'a copy of the original parameter',
+      'function load(obj) { var copy = obj; var alias = decode; obj = alias; return [copy.value, obj(1)]; }',
+      'load({value: 42})',
+    ],
+    [
+      'a read before a separate assignment',
+      'function load() { var tmp; var before = typeof tmp; tmp = decode; return [before, tmp(0)]; }',
+      'load()',
+    ],
+    [
+      'a conditional assignment to a local',
+      'function load(ok) { var tmp; ok && (tmp = decode); return tmp && tmp(0); }',
+      '[load(false), load(true)]',
+    ],
+    [
+      'a read inside a hoisted function',
+      'function load() { var tmp; var before = read(); tmp = decode; function read() { return typeof tmp; } return [before, read()]; }',
+      'load()',
+    ],
+    [
+      'a write before lexical initialization',
+      'function load() { try { tmp = decode; let tmp; } catch (err) { return err.name; } }',
+      'load()',
+    ],
+  ])('preserves %s', async (_, body, call) => {
+    const input = setup + body;
+    const result = await webcrack(input, { unpack: false });
+    expect(runInNewContext(result.code + '\n' + call)).toEqual(
+      runInNewContext(input + '\n' + call),
+    );
   });
 });

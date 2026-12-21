@@ -236,6 +236,52 @@ export function inlineFunctionAliases(binding: Binding): { changes: number } {
   return state;
 }
 
+// Compare siblings in a statement list (or a multi-declarator statement).
+// A hoisted function can run before its position in the list.
+function follows(path: NodePath, sibling: NodePath): boolean {
+  if (!sibling.inList) return false;
+  const item = path.find((p) => p.container === sibling.container);
+  return !!item && !item.isFunctionDeclaration() && item.key! > sibling.key!;
+}
+
+// A write to a parameter or a reused local only affects some of its reads.
+// Only remove a declaration if this write supplies the value for every read.
+function isSingleAlias(binding: Binding, write: NodePath): boolean {
+  const declaration = binding.path;
+  if (
+    !declaration.isVariableDeclarator() ||
+    !t.isIdentifier(declaration.node.id)
+  )
+    return false;
+
+  const statement = write.parentPath!;
+  if (write === declaration) {
+    if (!binding.constant) return false;
+  } else {
+    if (
+      declaration.node.init ||
+      !follows(write, declaration.parentPath) ||
+      binding.constantViolations.length !== 1 ||
+      binding.constantViolations[0] !== write
+    )
+      return false;
+
+    // The result of (alias = decoder)(1) is used directly.
+    if (binding.references === 0) return true;
+    if (!statement.isExpressionStatement()) return false;
+  }
+
+  // A write in a branch cannot supply a read outside that branch.
+  return (
+    statement.listKey === 'body' &&
+    binding.referencePaths.every(
+      (ref) =>
+        follows(ref, statement) ||
+        (write === declaration && follows(ref, declaration)),
+    )
+  );
+}
+
 /**
  * Recursively renames all references to the binding.
  * Make sure the binding name isn't shadowed anywhere!
@@ -266,7 +312,14 @@ export function inlineVariableAliases(
     if (matcher.match(ref.parent)) {
       const varScope = ref.scope;
       const varBinding = varScope.getBinding(varName.current!);
-      if (!varBinding) continue;
+      if (!varBinding || !isSingleAlias(varBinding, ref.parentPath!)) {
+        // The source may itself be an alias whose declaration will be removed.
+        if (binding.identifier.name !== targetName) {
+          ref.replaceWith(t.identifier(targetName));
+          state.changes++;
+        }
+        continue;
+      }
       // Avoid infinite loop from `alias = alias;` (caused by dead code injection?)
       if (ref.isIdentifier({ name: varBinding.identifier.name })) continue;
 
