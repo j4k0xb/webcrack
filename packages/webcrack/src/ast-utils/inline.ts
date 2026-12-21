@@ -236,6 +236,14 @@ export function inlineFunctionAliases(binding: Binding): { changes: number } {
   return state;
 }
 
+// Compare siblings in a statement list (or a multi-declarator statement).
+// A hoisted function can run before its position in the list.
+function follows(path: NodePath, sibling: NodePath): boolean {
+  if (!sibling.inList) return false;
+  const item = path.find((p) => p.container === sibling.container);
+  return !!item && !item.isFunctionDeclaration() && item.key! > sibling.key!;
+}
+
 // A write to a parameter or a reused local only affects some of its reads.
 // Only remove a declaration if this write supplies the value for every read.
 function isSingleAlias(binding: Binding, write: NodePath): boolean {
@@ -252,6 +260,7 @@ function isSingleAlias(binding: Binding, write: NodePath): boolean {
   } else {
     if (
       declaration.node.init ||
+      !follows(write, declaration.parentPath) ||
       binding.constantViolations.length !== 1 ||
       binding.constantViolations[0] !== write
     )
@@ -263,17 +272,14 @@ function isSingleAlias(binding: Binding, write: NodePath): boolean {
   }
 
   // A write in a branch cannot supply a read outside that branch.
-  if (!statement.inList || statement.listKey !== 'body') return false;
-  return binding.referencePaths.every((ref) => {
-    const read = ref.find((path) => path.container === statement.container);
-    if (!read) return false;
-    if (read === statement && write === declaration) {
-      // const alias = decode, another = alias;
-      const next = ref.find((path) => path.container === declaration.container);
-      return !!next && next.key! > declaration.key!;
-    }
-    return read.key! > statement.key!;
-  });
+  return (
+    statement.listKey === 'body' &&
+    binding.referencePaths.every(
+      (ref) =>
+        follows(ref, statement) ||
+        (write === declaration && follows(ref, declaration)),
+    )
+  );
 }
 
 /**
