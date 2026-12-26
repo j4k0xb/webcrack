@@ -7,6 +7,31 @@ const expectJS = testTransform(jsxNew);
 test('tag name type', () =>
   expectJS('jsx("div", {});').toMatchInlineSnapshot('<div />;'));
 
+test('props that cannot be written as attributes', () =>
+  expectJS(`
+    jsx("p", { [name]: 1, id: "x" });
+    jsx("p", { onClick() {} });
+    jsx("p", { 1: 2 });
+    jsx("p", { "not valid": 3 });
+    jsx("p", { [children]: 4 });
+  `).toMatchInlineSnapshot(`
+    <p {...{
+      [name]: 1
+    }} id="x" />;
+    <p {...{
+      onClick() {}
+    }} />;
+    <p {...{
+      1: 2
+    }} />;
+    <p {...{
+      "not valid": 3
+    }} />;
+    <p {...{
+      [children]: 4
+    }} />;
+  `));
+
 test('component type', () =>
   expectJS('jsx(TodoList, {});').toMatchInlineSnapshot('<TodoList />;'));
 
