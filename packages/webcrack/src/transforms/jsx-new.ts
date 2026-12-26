@@ -1,7 +1,7 @@
 import * as t from '@babel/types';
 import * as m from '@codemod/matchers';
 import type { Transform } from '../ast-utils';
-import { codePreview, constMemberExpression } from '../ast-utils';
+import { codePreview, constMemberExpression, generate } from '../ast-utils';
 import { generateUid } from '../ast-utils/scope';
 
 const DEFAULT_PRAGMA_CANDIDATES = [
@@ -175,10 +175,21 @@ function convertAttributeValue(
   expression: t.Expression,
 ): t.JSXExpressionContainer | t.StringLiteral {
   if (expression.type === 'StringLiteral') {
-    const hasSpecialChars = /["\\]/.test(expression.value);
-    return hasSpecialChars ? t.jsxExpressionContainer(expression) : expression;
+    return isVerbatimAttribute(expression.value)
+      ? expression
+      : t.jsxExpressionContainer(expression);
   }
   return t.jsxExpressionContainer(expression);
+}
+
+/**
+ * JSX attributes don't support escape sequences and decode entities, so only
+ * strings that are printed exactly as they are can be used without braces.
+ */
+function isVerbatimAttribute(value: string): boolean {
+  return (
+    !value.includes('&') && generate(t.stringLiteral(value)) === `"${value}"`
+  );
 }
 
 function convertChildren(
@@ -208,7 +219,10 @@ function convertChild(
   if (t.isJSXElement(child)) {
     return child;
   } else if (t.isStringLiteral(child)) {
-    const hasSpecialChars = /[{}<>\r\n]/.test(child.value);
+    // JSX decodes entities in text and rewrites some whitespace
+    const hasSpecialChars = /[{}<>&\t\r\n\u2028\u2029\p{Cs}]/u.test(
+      child.value,
+    );
     return hasSpecialChars
       ? t.jsxExpressionContainer(child)
       : t.jsxText(child.value);
