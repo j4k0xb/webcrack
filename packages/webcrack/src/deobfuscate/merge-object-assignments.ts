@@ -78,6 +78,7 @@ export default {
             // Example: const obj = { foo: 'bar' }; return obj; -> return { foo: 'bar' };
             if (
               binding.references === 1 &&
+              isInlineable(binding, binding.referencePaths[0]) &&
               inlineableObject.match(object.current) &&
               !isRepeatedCallReference(binding, binding.referencePaths[0])
             ) {
@@ -91,6 +92,17 @@ export default {
     };
   },
 } satisfies Transform;
+
+/**
+ * The declaration can only be removed if the variable is never written to again,
+ * and `export { obj }` needs the name itself.
+ */
+function isInlineable(binding: Binding, reference: NodePath) {
+  return (
+    binding.constantViolations.length === 0 &&
+    !reference.parentPath?.isExportSpecifier()
+  );
+}
 
 /**
  * Used to avoid "Cannot access 'obj' before initialization" errors.

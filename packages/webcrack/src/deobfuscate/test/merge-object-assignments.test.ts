@@ -201,3 +201,29 @@ test('do not inline object into for-in-loop', () =>
       arr.push(obj);
     }
   `));
+
+test('do not inline object into export specifier', () =>
+  expectJS(`
+    const obj = {};
+    obj.foo = 1;
+    export { obj };
+  `).toMatchInlineSnapshot(`
+    const obj = {
+      foo: 1
+    };
+    export { obj };
+  `));
+
+test('do not inline object when the variable is reassigned', () =>
+  expectJS(`
+    let obj = {};
+    obj.foo = 1;
+    send(obj);
+    obj = null;
+  `).toMatchInlineSnapshot(`
+    let obj = {
+      foo: 1
+    };
+    send(obj);
+    obj = null;
+  `));
