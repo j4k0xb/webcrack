@@ -103,3 +103,12 @@ test('object member jsxs and jsx', () =>
   expectJS(
     'r.jsxs(Foo, { bar: 1, children: [r.jsx(Child, {})] });',
   ).toMatchInlineSnapshot('<Foo bar={1}><Child /></Foo>;'));
+
+test('strings that JSX would read differently', () =>
+  expectJS(String.raw`
+    _jsx("p", { title: "a &amp; b", children: "&lt;br&gt;" });
+    _jsx("p", { title: "a\nb\u00a0c", children: "a\tb\u2028c" });
+  `).toMatchInlineSnapshot(`
+    <p title={"a &amp; b"}>{"&lt;br&gt;"}</p>;
+    <p title={"a\\nb\\u00a0c"}>{"a\\tb\\u2028c"}</p>;
+  `));

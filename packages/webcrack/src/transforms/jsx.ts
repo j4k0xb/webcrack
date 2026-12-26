@@ -1,7 +1,7 @@
 import * as t from '@babel/types';
 import * as m from '@codemod/matchers';
 import type { Transform } from '../ast-utils';
-import { codePreview, constMemberExpression } from '../ast-utils';
+import { codePreview, constMemberExpression, generate } from '../ast-utils';
 import { generateUid } from '../ast-utils/scope';
 
 export default {
@@ -140,10 +140,9 @@ function convertAttributes(
     if (matcher.match(property)) {
       const jsxName = t.jsxIdentifier(name.current!);
       if (value.current!.type === 'StringLiteral') {
-        const hasSpecialChars = /["\\]/.test(value.current.value);
-        const jsxValue = hasSpecialChars
-          ? t.jsxExpressionContainer(value.current)
-          : value.current;
+        const jsxValue = isVerbatimAttribute(value.current.value)
+          ? value.current
+          : t.jsxExpressionContainer(value.current);
         return t.jsxAttribute(jsxName, jsxValue);
       }
       const jsxValue = t.jsxExpressionContainer(value.current!);
@@ -158,6 +157,16 @@ function convertAttributes(
   });
 }
 
+/**
+ * JSX attributes don't support escape sequences and decode entities, so only
+ * strings that are printed exactly as they are can be used without braces.
+ */
+function isVerbatimAttribute(value: string): boolean {
+  return (
+    !value.includes('&') && generate(t.stringLiteral(value)) === `"${value}"`
+  );
+}
+
 function convertChildren(
   children: (t.Expression | t.SpreadElement)[],
 ): (t.JSXText | t.JSXElement | t.JSXSpreadChild | t.JSXExpressionContainer)[] {
@@ -165,7 +174,10 @@ function convertChildren(
     if (t.isJSXElement(child)) {
       return child;
     } else if (t.isStringLiteral(child)) {
-      const hasSpecialChars = /[{}<>\r\n]/.test(child.value);
+      // JSX decodes entities in text and rewrites some whitespace
+      const hasSpecialChars = /[{}<>&\t\r\n\u2028\u2029\p{Cs}]/u.test(
+        child.value,
+      );
       return hasSpecialChars
         ? t.jsxExpressionContainer(child)
         : t.jsxText(child.value);

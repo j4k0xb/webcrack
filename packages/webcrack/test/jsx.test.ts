@@ -89,3 +89,12 @@ test('props with escaped strings', () =>
     <Foo bar={'ab"c'} />;
     <Foo bar="ab'c" />;
   `));
+
+test('strings that JSX would read differently', () =>
+  expectJS(String.raw`
+    React.createElement("p", { title: "a &amp; b" }, "&lt;br&gt;");
+    React.createElement("p", { title: "a\nb\u00a0c" }, "a\tb\u2028c");
+  `).toMatchInlineSnapshot(`
+    <p title={"a &amp; b"}>{"&lt;br&gt;"}</p>;
+    <p title={"a\\nb\\u00a0c"}>{"a\\tb\\u2028c"}</p>;
+  `));
