@@ -9,6 +9,27 @@ test('tag name type', () =>
     '<div />;',
   ));
 
+test('props that cannot be written as attributes', () =>
+  expectJS(`
+    React.createElement("p", { [name]: 1, id: "x" });
+    React.createElement("p", { onClick() {} });
+    React.createElement("p", { 1: 2 });
+    React.createElement("p", { "not valid": 3 });
+  `).toMatchInlineSnapshot(`
+    <p {...{
+      [name]: 1
+    }} id="x" />;
+    <p {...{
+      onClick() {}
+    }} />;
+    <p {...{
+      1: 2
+    }} />;
+    <p {...{
+      "not valid": 3
+    }} />;
+  `));
+
 test('component type', () =>
   expectJS('React.createElement(TodoList, null);').toMatchInlineSnapshot(
     '<TodoList />;',

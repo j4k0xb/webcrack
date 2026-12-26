@@ -1,7 +1,7 @@
 import * as t from '@babel/types';
 import * as m from '@codemod/matchers';
 import type { Transform } from '../ast-utils';
-import { codePreview, constMemberExpression } from '../ast-utils';
+import { constMemberExpression } from '../ast-utils';
 import { generateUid } from '../ast-utils/scope';
 
 const DEFAULT_PRAGMA_CANDIDATES = [
@@ -139,6 +139,13 @@ function convertType(
   }
 }
 
+// an identifier that may contain dashes, optionally namespaced like `xlink:href`
+function isAttributeName(name: string): boolean {
+  return /^[$_\p{ID_Start}][$\p{ID_Continue}-]*(:[$_\p{ID_Start}][$\p{ID_Continue}-]*)?$/u.test(
+    name,
+  );
+}
+
 /**
  * `{ className: 'foo', style: { display: 'block' } }`
  * ->
@@ -149,13 +156,13 @@ function convertAttributes(
 ): (t.JSXAttribute | t.JSXSpreadAttribute)[] {
   const name = m.capture(m.anyString());
   const value = m.capture(m.anyExpression());
-  const matcher = m.objectProperty(
-    m.or(m.identifier(name), m.stringLiteral(name)),
-    value,
+  const matcher = m.or(
+    m.objectProperty(m.identifier(name), value, false),
+    m.objectProperty(m.stringLiteral(name), value),
   );
 
   return object.properties.flatMap((property) => {
-    if (matcher.match(property)) {
+    if (matcher.match(property) && isAttributeName(name.current!)) {
       if (name.current === 'children') return [];
 
       const jsxName = t.jsxIdentifier(name.current!);
@@ -164,9 +171,8 @@ function convertAttributes(
     } else if (t.isSpreadElement(property)) {
       return t.jsxSpreadAttribute(property.argument);
     } else {
-      throw new Error(
-        `jsx: property type not implemented ${codePreview(object)}`,
-      );
+      // computed keys, methods, etc. have no attribute syntax
+      return t.jsxSpreadAttribute(t.objectExpression([property]));
     }
   });
 }
@@ -186,9 +192,9 @@ function convertChildren(
   pragma: string,
 ): (t.JSXText | t.JSXElement | t.JSXExpressionContainer | t.JSXSpreadChild)[] {
   const children = m.capture(m.anyExpression());
-  const matcher = m.objectProperty(
-    m.or(m.identifier('children'), m.stringLiteral('children')),
-    children,
+  const matcher = m.or(
+    m.objectProperty(m.identifier('children'), children, false),
+    m.objectProperty(m.stringLiteral('children'), children),
   );
 
   const prop = object.properties.find((prop) => matcher.match(prop));
